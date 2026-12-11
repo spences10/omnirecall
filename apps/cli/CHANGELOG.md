@@ -1,5 +1,12 @@
 # omnirecall
 
+## 0.0.8
+
+### Patch Changes
+
+- 1fe70ba: Import svarness sessions from state.db: dialogue, thinking,
+  commands, file changes, tool calls and their output.
+
 ## 0.0.7
 
 ### Patch Changes
