@@ -33,6 +33,7 @@ export function run_cli(args: string[], env: NodeJS.ProcessEnv = {}) {
 			USERPROFILE: isolated_home,
 			CODEX_HOME: join(isolated_home, '.codex'),
 			XDG_DATA_HOME: join(isolated_home, '.local', 'share'),
+			XDG_STATE_HOME: join(isolated_home, '.local', 'state'),
 			NO_COLOR: '1',
 			...env,
 		},

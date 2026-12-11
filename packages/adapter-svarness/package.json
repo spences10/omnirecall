@@ -1,0 +1,5 @@
+{
+	"name": "@omnirecall/adapter-svarness",
+	"private": true,
+	"type": "module"
+}

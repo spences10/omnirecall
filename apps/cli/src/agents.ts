@@ -4,6 +4,7 @@ import { claude_adapter } from '../../../packages/adapter-claude/src/index.ts';
 import { codex_adapter } from '../../../packages/adapter-codex/src/index.ts';
 import { opencode_adapter } from '../../../packages/adapter-opencode/src/index.ts';
 import { pi_adapter } from '../../../packages/adapter-pi/src/index.ts';
+import { svarness_adapter } from '../../../packages/adapter-svarness/src/index.ts';
 import type { Adapter } from '../../../packages/core/src/types.ts';
 
 export async function present(
@@ -76,8 +77,23 @@ export const agents: AgentSupport[] = [
 				: undefined;
 		},
 	},
+	{
+		agent: 'svarness',
+		adapter: svarness_adapter,
+		root_flag: 'svarness-root',
+		root_help: 'svarness state directory containing state.db',
+		async default_root(home) {
+			const root = join(
+				process.env.XDG_STATE_HOME || join(home, '.local', 'state'),
+				'svarness',
+			);
+			return (await present(join(root, 'state.db'), true))
+				? root
+				: undefined;
+		},
+	},
 ];
 
 const names = agents.map(({ agent }) => agent);
-/** "pi, codex, claude, or opencode" */
+/** "pi, codex, claude, opencode, or svarness" */
 export const agent_list = `${names.slice(0, -1).join(', ')}, or ${names.at(-1)}`;

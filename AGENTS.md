@@ -10,18 +10,20 @@ supports it.
 
 ## Implemented
 
-| Agent       | History read by OmniRecall                                                               | Coverage                                                                                                                                         |
-| ----------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude Code | JSONL under `~/.claude/projects`                                                         | Transcripts and separate subagent files. Team/task JSON is not imported; branch state is unknown.                                                |
-| Codex CLI   | JSONL under `~/.codex/sessions` and `~/.codex/archived_sessions`                         | Paginated histories, including completed text and realtime records. Legacy histories are unsupported.                                            |
-| Pi          | JSONL under `~/.pi/agent/sessions`                                                       | Version 3 session trees, including messages, tools and branch relationships.                                                                     |
-| OpenCode    | SQLite `opencode.db` under `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`) | v2 session/message projections, verified against 2.0.22. Legacy SQLite/JSON stores and event replay are unsupported; revert activity is unknown. |
+| Agent       | History read by OmniRecall                                                               | Coverage                                                                                                                                                                                               |
+| ----------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code | JSONL under `~/.claude/projects`                                                         | Transcripts and separate subagent files. Team/task JSON is not imported; branch state is unknown.                                                                                                      |
+| Codex CLI   | JSONL under `~/.codex/sessions` and `~/.codex/archived_sessions`                         | Paginated histories, including completed text and realtime records. Legacy histories are unsupported.                                                                                                  |
+| Pi          | JSONL under `~/.pi/agent/sessions`                                                       | Version 3 session trees, including messages, tools and branch relationships.                                                                                                                           |
+| OpenCode    | SQLite `opencode.db` under `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`) | v2 session/message projections, verified against 2.0.22. Legacy SQLite/JSON stores and event replay are unsupported; revert activity is unknown.                                                       |
+| svarness    | SQLite `state.db` under `$XDG_STATE_HOME/svarness` (default `~/.local/state/svarness`)   | History schema version 9, verified against svarness 0.6.0. Tool arguments and output come from the 14-day event log when still present. Other history versions and `SVARNESS_DB_PATH` are unsupported. |
 
 The implementation and tests define supported shapes:
 [Claude adapter](packages/adapter-claude/src/index.ts),
 [Codex adapter](packages/adapter-codex/src/index.ts),
 [Pi adapter](packages/adapter-pi/src/index.ts),
-[OpenCode adapter](packages/adapter-opencode/src/index.ts). Unknown
+[OpenCode adapter](packages/adapter-opencode/src/index.ts),
+[svarness adapter](packages/adapter-svarness/src/index.ts). Unknown
 event types can be retained without searchable text; malformed known
 records can still prevent an import.
 
@@ -36,6 +38,13 @@ read-only SQLite snapshots including committed WAL data; fixtures are
 synthetic. See
 [OpenCode storage](docs/archive-design.md#opencode-storage) for update
 handling and known gaps.
+
+svarness storage was verified on 11 December 2026 against a native
+0.6.0 store and its
+[history schema](https://github.com/spences10/svarness/blob/main/packages/history/src/schema.sql);
+fixtures are synthetic. See
+[svarness storage](docs/archive-design.md#svarness-storage) for turn
+timestamps, tool evidence and known gaps.
 
 ## Candidates with researched storage
 

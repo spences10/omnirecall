@@ -6,6 +6,7 @@ import {
 	message as opencode_message,
 	put_message as put_opencode_message,
 } from '../../../packages/adapter-opencode/src/fixtures.ts';
+import { create_fixture as create_svarness } from '../../../packages/adapter-svarness/src/fixtures.ts';
 import { jsonl } from '../../../packages/core/src/fixtures.ts';
 import { archive_cli, run_cli, suite_dir } from './cli-fixture.ts';
 
@@ -213,5 +214,61 @@ describe('OpenCode v2 storage found through XDG_DATA_HOME', () => {
 			run(['sources', '--opencode-root', opencode_root]).results[0]
 				.agent,
 		).toBe('opencode');
+	});
+});
+
+describe('svarness state found through XDG_STATE_HOME', () => {
+	const root = suite_dir('omni-svarness-cli-');
+	const state = join(root, 'xdg');
+	const svarness_root = join(state, 'svarness');
+	const db = join(root, 'archive.db');
+	const run = archive_cli(db, { env: { XDG_STATE_HOME: state } });
+	let writer: ReturnType<typeof create_svarness>;
+
+	beforeAll(() => {
+		mkdirSync(svarness_root, { recursive: true });
+		writer = create_svarness(join(svarness_root, 'state.db'));
+	});
+	afterAll(() => writer.close());
+
+	test('sync discovers the live database and skips it when unchanged', () => {
+		expect(run(['sync', '--agent', 'svarness'])).toMatchObject({
+			sources_selected: 1,
+			sessions_updated: 1,
+		});
+		expect(run(['sync', '--agent', 'svarness'])).toMatchObject({
+			files_skipped: 1,
+			sessions_updated: 0,
+		});
+	});
+
+	test('search finds dialogue by default and tool evidence by kind', () => {
+		const hit = run(['search', 'svarnessneedle']).results[0];
+		expect(hit.agent).toBe('svarness');
+		expect(
+			JSON.parse(run(['read', hit.ref, '--raw']).results[0].content)
+				.parts_json.thinking.text,
+		).toContain('reasoningneedle');
+		expect(run(['search', 'tooloutputneedle']).results).toHaveLength(
+			0,
+		);
+		expect(
+			run(['search', 'tooloutputneedle', '--kind', 'tool_result'])
+				.results,
+		).toHaveLength(1);
+	});
+
+	test('evidence lists the tool calls and commands of the turn', () => {
+		const hit = run(['search', 'svarnessneedle']).results[0];
+		const kinds = JSON.stringify(run(['evidence', hit.ref]));
+		expect(kinds).toContain('tool_call');
+		expect(kinds).toContain('operation');
+	});
+
+	test('sources lists an explicit svarness root', () => {
+		expect(
+			run(['sources', '--svarness-root', svarness_root]).results[0]
+				.agent,
+		).toBe('svarness');
 	});
 });

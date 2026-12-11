@@ -7,10 +7,10 @@
 Find answers in your past coding conversations—even when they happened
 in a different agent.
 
-OmniRecall searches Pi, Codex, Claude Code, and OpenCode session
-histories in one local archive. Recover a decision, find a command
-that worked, or give your current assistant the context it needs to
-continue earlier work.
+OmniRecall searches Pi, Codex, Claude Code, OpenCode, and svarness
+session histories in one local archive. Recover a decision, find a
+command that worked, or give your current assistant the context it
+needs to continue earlier work.
 
 ![omnirecall: search your past Pi, Codex, Claude Code and OpenCode sessions](./assets/omnirecall-package-preview.png)
 
@@ -137,10 +137,11 @@ sessions. `read` returns one message with refs to its neighbours; add
 decoding shared metadata.
 
 Supports Pi v3, Codex paginated histories, Claude Code transcripts
-(including separate subagent sessions), and OpenCode v2 SQLite session
-projections verified against OpenCode 2.0.22. Claude team/task files,
-legacy Codex histories, and older OpenCode SQLite/JSON layouts are not
-supported.
+(including separate subagent sessions), OpenCode v2 SQLite session
+projections verified against OpenCode 2.0.22, and svarness history
+schema version 9 verified against svarness 0.6.0. Claude team/task
+files, legacy Codex histories, older OpenCode SQLite/JSON layouts, and
+other svarness history versions are not supported.
 
 ### OpenCode
 
@@ -160,3 +161,22 @@ original session/message rows. Streaming updates are picked up on the
 next sync; malformed input retains the last successful import. Revert
 activity is marked unknown rather than guessing the active branch.
 Event-log replay and pending inbox messages are not imported.
+
+### svarness
+
+Sync automatically discovers `$XDG_STATE_HOME/svarness/state.db`,
+defaulting to `~/.local/state/svarness/state.db`. To select svarness
+or use a different state directory:
+
+```bash
+pnpx omnirecall sync --agent svarness
+pnpx omnirecall sync --svarness-root /path/to/svarness
+pnpx omnirecall search "migration" --agent svarness
+```
+
+The database is opened read-only. Imports retain conversation text,
+thinking, commands, file changes and tool calls. Tool arguments and
+output come from svarness's event log, which it prunes after 14 days,
+so sync within that time to keep them. See
+[svarness storage](docs/archive-design.md#svarness-storage) for
+details and known gaps.

@@ -261,6 +261,67 @@ export const opencode_compaction_schema = v.looseObject({
 	recent: v.string(),
 });
 
+// svarness stores one user and one assistant row per turn; the rest of a turn
+// is in parts_json and in its telemetry and observability tables.
+const nullable_text = v.nullish(metadata_schema);
+export const svarness_session_schema = v.looseObject({
+	workspace: v.string(),
+	id: identity_schema,
+	title: metadata_schema,
+	updated: epoch_schema,
+	parent_id: nullable_text,
+	agent_of: nullable_text,
+});
+export const svarness_row_schema = v.looseObject({
+	turn_ordinal: count_schema,
+	ordinal: count_schema,
+	role: v.picklist(['user', 'assistant']),
+	text: v.string(),
+	parts_json: v.nullable(json_column),
+});
+/** The parts this adapter reads; any other part stays in the raw record. */
+export const svarness_parts_schema = v.looseObject({
+	thinking: v.optional(
+		v.looseObject({
+			text: v.string(),
+			started_at: v.optional(epoch_schema),
+		}),
+	),
+	commands: v.optional(
+		v.array(
+			v.looseObject({
+				command: v.string(),
+				output: v.string(),
+				started_at: v.optional(epoch_schema),
+			}),
+		),
+	),
+	check: v.optional(
+		v.looseObject({ command: v.string(), output: v.string() }),
+	),
+	changes: v.optional(
+		v.array(v.looseObject({ path: v.string(), status: v.string() })),
+	),
+	compaction: v.optional(v.looseObject({ summary: v.string() })),
+});
+export const svarness_request_schema = v.looseObject({
+	turn_ordinal: count_schema,
+	started_at: epoch_schema,
+	ended_at: epoch_schema,
+});
+export const svarness_tool_schema = v.looseObject({
+	turn_ordinal: count_schema,
+	ordinal: count_schema,
+	call_id: identity_schema,
+	name: identity_schema,
+	started_at: epoch_schema,
+	ended_at: epoch_schema,
+});
+export const svarness_event_schema = v.looseObject({
+	call_id: identity_schema,
+	payload_json: json_column,
+});
+
 export function validate_source<S extends v.GenericSchema>(
 	schema: S,
 	value: unknown,

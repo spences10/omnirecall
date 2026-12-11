@@ -98,6 +98,7 @@ try {
 		USERPROFILE: home,
 		CODEX_HOME: join(home, '.codex'),
 		XDG_DATA_HOME: join(home, '.local', 'share'),
+		XDG_STATE_HOME: join(home, '.local', 'state'),
 	};
 	const db = join(scratch, 'archive.sqlite');
 	const cli = (args: string[]) =>

@@ -199,11 +199,11 @@ a live source check.
 
 ## Format support
 
-Pi, Claude Code and Codex use JSONL readers; OpenCode uses read-only
-SQLite snapshots. Both produce the same core import result. A resume
-checkpoint is optional; an adapter can simply reread a changed
-session. Agent-specific ordering, content and identity belong in
-adapters.
+Pi, Claude Code and Codex use JSONL readers; OpenCode and svarness use
+read-only SQLite snapshots. Both produce the same core import result.
+A resume checkpoint is optional; an adapter can simply reread a
+changed session. Agent-specific ordering, content and identity belong
+in adapters.
 
 Schema baseline and future migration registration are described beside
 [the migration runner](../packages/core/src/migrations/README.md).
@@ -256,3 +256,55 @@ import; a session removed entirely from the source retains its last
 archived copy. Database removal likewise leaves imported content
 retrievable. File counters count per-session import inputs, so
 multiple sessions can refer to the same physical database path.
+
+### svarness storage
+
+The svarness adapter reads `state.db`, verified against svarness
+**0.6.0** with history schema version 9
+([schema](https://github.com/spences10/svarness/blob/main/packages/history/src/schema.sql)).
+It refuses any other `history` version in `schema_versions`. The store
+is found at `$XDG_STATE_HOME/svarness`, defaulting to
+`~/.local/state/svarness`; a store moved with `SVARNESS_DB_PATH` is
+not discovered.
+
+One import unit is one session in one workspace, read in a read-only
+transaction that includes committed WAL data. Session ids are only
+unique within a workspace, so the unit key carries both.
+
+- `sessions`, `turns`, `messages`: each turn is one user and one
+  assistant row. Their text is the dialogue. `parts_json` supplies
+  thinking as `reasoning`; commands, file changes and the check result
+  as `operation`; and a compaction summary as `summary`. Images,
+  widgets and views stay in the raw record only.
+- `model_requests` (telemetry): messages have no time of their own. A
+  user message takes the start of its turn's first request and the
+  reply takes the end of its last. Without this table messages have no
+  timestamp and the session is dated by `sessions.updated`.
+- `tool_calls` (telemetry): one `tool_call` per row, placed between
+  the prompt and the reply. svarness deletes a rewound turn's
+  telemetry, so these rows match the saved transcript.
+- `events` (observability): the finished event with the same call ID
+  supplies the call's arguments and its output as `tool_result`.
+  svarness redacts these payloads and caps them at 32,000 characters.
+  `run_command` output is not taken from here, because the reply's
+  command part already holds it.
+
+svarness deletes events after 14 days. The session fingerprint
+therefore leaves the event log out: a session that is otherwise
+unchanged is not reimported, and keeps the arguments and output
+already archived. Known gaps:
+
+- A session that changes after its events were pruned is reimported
+  without them; those calls keep only the tool name. The same happens
+  to every session when the parser version changes.
+- A session first synced more than 14 days after it ran has tool names
+  but no arguments or output, apart from commands.
+- Agent sessions link to their coordinator and branches to their
+  parent; a branch's `parent_turn` and the agent's spawning call stay
+  in the raw session row.
+- Events of sessions that were never saved or were deleted are not
+  imported.
+
+A rewind replaces the stored projection on the next sync, as with
+OpenCode. Messages are identified by turn and message ordinal, not by
+SQLite row id, which svarness can reuse.

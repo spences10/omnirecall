@@ -54,7 +54,7 @@ describe('built CLI', () => {
 		const result = run_cli(['info']);
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain(
-			'Pi, Claude Code, Codex and OpenCode session evidence',
+			'Pi, Claude Code, Codex, OpenCode and svarness session evidence',
 		);
 	});
 
