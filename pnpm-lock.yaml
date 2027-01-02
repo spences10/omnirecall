@@ -231,6 +231,8 @@ importers:
         specifier: 'catalog:'
         version: 0.2.2
 
+  packages/adapter-antigravity: {}
+
   packages/adapter-claude: {}
 
   packages/adapter-codex: {}
