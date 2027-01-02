@@ -2,6 +2,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
+	create_fixture as create_antigravity,
+	summary as antigravity_summary,
+	put_summary as put_antigravity_summary,
+	conversation_id as antigravity_conversation_id,
+} from '../../../packages/adapter-antigravity/src/fixtures.ts';
+import {
 	create_fixture as create_opencode,
 	message as opencode_message,
 	put_message as put_opencode_message,
@@ -222,12 +228,14 @@ describe('svarness state found through XDG_STATE_HOME', () => {
 	const state = join(root, 'xdg');
 	const svarness_root = join(state, 'svarness');
 	const db = join(root, 'archive.db');
-	const run = archive_cli(db, { env: { XDG_STATE_HOME: state } });
+	const run = archive_cli(db, {
+		env: { XDG_STATE_HOME: state, SVARNESS_DB_PATH: '' },
+	});
 	let writer: ReturnType<typeof create_svarness>;
 
 	beforeAll(() => {
 		mkdirSync(svarness_root, { recursive: true });
-		writer = create_svarness(join(svarness_root, 'state.db'));
+		writer = create_svarness(svarness_root);
 	});
 	afterAll(() => writer.close());
 
@@ -246,8 +254,10 @@ describe('svarness state found through XDG_STATE_HOME', () => {
 		const hit = run(['search', 'svarnessneedle']).results[0];
 		expect(hit.agent).toBe('svarness');
 		expect(
-			JSON.parse(run(['read', hit.ref, '--raw']).results[0].content)
-				.parts_json.thinking.text,
+			JSON.parse(
+				run(['read', hit.ref, '--raw', '--chars', '2000']).results[0]
+					.content,
+			).parts_json.thinking.text,
 		).toContain('reasoningneedle');
 		expect(run(['search', 'tooloutputneedle']).results).toHaveLength(
 			0,
@@ -270,5 +280,97 @@ describe('svarness state found through XDG_STATE_HOME', () => {
 			run(['sources', '--svarness-root', svarness_root]).results[0]
 				.agent,
 		).toBe('svarness');
+	});
+});
+
+describe('Antigravity CLI sessions found under HOME/.gemini/antigravity-cli', () => {
+	const root = suite_dir('omni-antigravity-cli-');
+	const home = join(root, 'home');
+	const antigravity_root = join(home, '.gemini', 'antigravity-cli');
+	const db = join(root, 'archive.db');
+	const run = archive_cli(db, {
+		env: { HOME: home, USERPROFILE: home },
+	});
+	let fixture: ReturnType<typeof create_antigravity>;
+
+	beforeAll(() => {
+		mkdirSync(antigravity_root, { recursive: true });
+		fixture = create_antigravity(antigravity_root);
+	});
+	afterAll(() => fixture.close());
+
+	test('sync discovers transcripts and skips them when unchanged', () => {
+		expect(run(['sync', '--agent', 'antigravity'])).toMatchObject({
+			sources_selected: 1,
+			sessions_updated: 1,
+		});
+		expect(run(['sync', '--agent', 'antigravity'])).toMatchObject({
+			files_skipped: 1,
+			sessions_updated: 0,
+		});
+	});
+
+	test('search, outline, evidence and raw read expose Antigravity dialogue and tool activity', () => {
+		const listed = run([
+			'sessions',
+			'--agent',
+			'antigravity',
+			'--title',
+			'migration',
+		]).results[0];
+		expect(listed.agent).toBe('antigravity');
+		const hit = run([
+			'search',
+			'antigravityneedle',
+			'--session',
+			listed.short_id,
+		]).results[0];
+		expect(hit.agent).toBe('antigravity');
+		expect(
+			run(['search', 'tooloutputneedle', '--kind', 'tool_result'])
+				.results,
+		).toHaveLength(1);
+		const evidence = JSON.stringify(run(['evidence', hit.ref]));
+		expect(evidence).toContain('tool_call');
+		expect(evidence).toContain('tool_result');
+		const outline = run(['outline', listed.short_id]);
+		const summary_row = outline.results.find(
+			(row: { kind: string }) => row.kind === 'summary',
+		);
+		expect(summary_row.text).toContain(
+			'# Resuming from a compaction',
+		);
+		expect(
+			run(['read', summary_row.ref]).messages[0].content,
+		).toContain('compactionneedle');
+	});
+
+	test('title updates in conversation_summaries.db refresh on the next sync', () => {
+		put_antigravity_summary(
+			fixture.db!,
+			antigravity_summary(antigravity_conversation_id, {
+				title: 'Updated Antigravity plan',
+			}),
+		);
+		expect(
+			run(['sync', '--antigravity-root', antigravity_root])
+				.sessions_updated,
+		).toBe(1);
+		expect(
+			run([
+				'sessions',
+				'--agent',
+				'antigravity',
+				'--title',
+				'Updated Antigravity',
+			]).results,
+		).toHaveLength(1);
+	});
+
+	test('sources lists an explicit Antigravity root', () => {
+		expect(
+			run(['sources', '--antigravity-root', antigravity_root])
+				.results[0].agent,
+		).toBe('antigravity');
 	});
 });

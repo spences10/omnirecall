@@ -10,22 +10,24 @@ supports it.
 
 ## Implemented
 
-| Agent       | History read by OmniRecall                                                               | Coverage                                                                                                                                                                                               |
-| ----------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Claude Code | JSONL under `~/.claude/projects`                                                         | Transcripts and separate subagent files. Team/task JSON is not imported; branch state is unknown.                                                                                                      |
-| Codex CLI   | JSONL under `~/.codex/sessions` and `~/.codex/archived_sessions`                         | Paginated histories, including completed text and realtime records. Legacy histories are unsupported.                                                                                                  |
-| Pi          | JSONL under `~/.pi/agent/sessions`                                                       | Version 3 session trees, including messages, tools and branch relationships.                                                                                                                           |
-| OpenCode    | SQLite `opencode.db` under `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`) | v2 session/message projections, verified against 2.0.22. Legacy SQLite/JSON stores and event replay are unsupported; revert activity is unknown.                                                       |
-| svarness    | SQLite `state.db` under `$XDG_STATE_HOME/svarness` (default `~/.local/state/svarness`)   | History schema version 9, verified against svarness 0.6.0. Tool arguments and output come from the 14-day event log when still present. Other history versions and `SVARNESS_DB_PATH` are unsupported. |
+| Agent                   | History read by OmniRecall                                                                                                                           | Coverage                                                                                                                                                                                                                                                                                                                  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code             | JSONL under `~/.claude/projects`                                                                                                                     | Transcripts and separate subagent files. Team/task JSON is not imported; branch state is unknown.                                                                                                                                                                                                                         |
+| Codex CLI               | JSONL under `~/.codex/sessions` and `~/.codex/archived_sessions`                                                                                     | Paginated histories, including completed text and realtime records. Legacy histories are unsupported.                                                                                                                                                                                                                     |
+| Pi                      | JSONL under `~/.pi/agent/sessions`                                                                                                                   | Version 3 session trees, including messages, tools and branch relationships.                                                                                                                                                                                                                                              |
+| OpenCode                | SQLite `opencode.db` under `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`)                                                             | v2 session/message projections, verified against 2.0.22. Legacy SQLite/JSON stores and event replay are unsupported; revert activity is unknown.                                                                                                                                                                          |
+| svarness                | SQLite `history.db` (and optional `observability.db`) under `SVARNESS_DB_PATH` or `$XDG_STATE_HOME/svarness` (default `~/.local/state/svarness`)     | Split-storage schema `user_version = 1`, verified against svarness 0.30.0. Durable timestamps and tool context come from `history.db`; `observability.db` supplements nested/older tool events when still present. Legacy `state.db` is unsupported (migrate existing archives with `tools/migrate-svarness-archive.ts`). |
+| Antigravity CLI (`agy`) | JSONL `brain/<uuid>/.system_generated/logs/transcript_full.jsonl` with optional SQLite `conversation_summaries.db` under `~/.gemini/antigravity-cli` | Verified against `agy` 1.6.6 (`summarystore_meta` schema version 4). Dialogue, reasoning, paired tool calls/results, system context, compaction checkpoints and subagent parent links. IDE/App stores and protobuf `conversations/<uuid>.db` blobs are not read.                                                          |
 
 The implementation and tests define supported shapes:
 [Claude adapter](packages/adapter-claude/src/index.ts),
 [Codex adapter](packages/adapter-codex/src/index.ts),
 [Pi adapter](packages/adapter-pi/src/index.ts),
 [OpenCode adapter](packages/adapter-opencode/src/index.ts),
-[svarness adapter](packages/adapter-svarness/src/index.ts). Unknown
-event types can be retained without searchable text; malformed known
-records can still prevent an import.
+[svarness adapter](packages/adapter-svarness/src/index.ts),
+[Antigravity adapter](packages/adapter-antigravity/src/index.ts).
+Unknown event types can be retained without searchable text; malformed
+known records can still prevent an import.
 
 Codex approval-reviewer user prompts with recognized explicit metadata
 are retained as `review_context`, excluded from default CLI dialogue
@@ -39,12 +41,18 @@ synthetic. See
 [OpenCode storage](docs/archive-design.md#opencode-storage) for update
 handling and known gaps.
 
-svarness storage was verified on 11 December 2026 against a native
-0.6.0 store and its
-[history schema](https://github.com/spences10/svarness/blob/main/packages/history/src/schema.sql);
+svarness split storage (`history.db` + `observability.db`) was
+verified on 2 January 2027 against a native 0.30.0 store and its
+[history schema](https://github.com/svarness/svarness/blob/main/packages/store/src/history/schema.sql);
 fixtures are synthetic. See
 [svarness storage](docs/archive-design.md#svarness-storage) for turn
-timestamps, tool evidence and known gaps.
+timestamps, durable tool context, archive migration and known gaps.
+
+Antigravity CLI storage was verified on 2 January 2027 against a
+native `agy` 1.6.6 store; fixtures are synthetic. See
+[Antigravity CLI storage](docs/archive-design.md#antigravity-cli-storage)
+for transcript unwrapping, tool pairing, subagent links and known
+gaps.
 
 ## Candidates with researched storage
 
@@ -53,18 +61,17 @@ These have no OmniRecall adapter yet. Formats below come from
 and its linked connector implementations. Verify against the target
 agent version and synthetic fixtures before implementing support.
 
-| Agent                            | Reported history format                                                                                              | Import consideration                                                                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Antigravity CLI (`agy`)          | `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl`, with conversation SQLite databases | Keep CLI and IDE stores distinct.                                                                                                              |
-| Gemini CLI (historical sessions) | Chat JSON under `~/.gemini/tmp`                                                                                      | Retain as a separate format target from Antigravity CLI.                                                                                       |
-| OpenHands                        | Conversation directories with `base_state.json` and individual event JSON files                                      | Assemble metadata and ordered events.                                                                                                          |
-| Cline                            | Task directories with `ui_messages.json`, `api_conversation_history.json` and metadata                               | UI and API histories can overlap. [Connector](https://github.com/Dicklesworthstone/franken_agent_detection/blob/main/src/connectors/cline.rs). |
-| Goose                            | SQLite `sessions.db`; older per-session JSONL files                                                                  | Detect the storage generation.                                                                                                                 |
-| Aider                            | `.aider.chat.history.md` Markdown logs                                                                               | Extract conversation text without assuming JSON records.                                                                                       |
-| Crush                            | SQLite `crush.db`, including per-project locations                                                                   | Discover both global and project stores.                                                                                                       |
-| Qwen Code                        | `~/.qwen/tmp/*/chats/session-*.json`                                                                                 | Read chat JSON documents.                                                                                                                      |
-| Grok Build (`grok`)              | `updates.jsonl`, `summary.json` and a `chat_history.jsonl` fallback                                                  | Identify the authoritative stream and avoid importing fallback duplicates.                                                                     |
-| Copilot CLI                      | JSONL/JSON in `~/.copilot/session-state` and legacy locations                                                        | Keep CLI histories distinct from Copilot Chat editor storage.                                                                                  |
+| Agent                            | Reported history format                                                                | Import consideration                                                                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gemini CLI (historical sessions) | Chat JSON under `~/.gemini/tmp`                                                        | Retain as a separate format target from Antigravity CLI.                                                                                       |
+| OpenHands                        | Conversation directories with `base_state.json` and individual event JSON files        | Assemble metadata and ordered events.                                                                                                          |
+| Cline                            | Task directories with `ui_messages.json`, `api_conversation_history.json` and metadata | UI and API histories can overlap. [Connector](https://github.com/Dicklesworthstone/franken_agent_detection/blob/main/src/connectors/cline.rs). |
+| Goose                            | SQLite `sessions.db`; older per-session JSONL files                                    | Detect the storage generation.                                                                                                                 |
+| Aider                            | `.aider.chat.history.md` Markdown logs                                                 | Extract conversation text without assuming JSON records.                                                                                       |
+| Crush                            | SQLite `crush.db`, including per-project locations                                     | Discover both global and project stores.                                                                                                       |
+| Qwen Code                        | `~/.qwen/tmp/*/chats/session-*.json`                                                   | Read chat JSON documents.                                                                                                                      |
+| Grok Build (`grok`)              | `updates.jsonl`, `summary.json` and a `chat_history.jsonl` fallback                    | Identify the authoritative stream and avoid importing fallback duplicates.                                                                     |
+| Copilot CLI                      | JSONL/JSON in `~/.copilot/session-state` and legacy locations                          | Keep CLI histories distinct from Copilot Chat editor storage.                                                                                  |
 
 Google announced the
 [transition from Gemini CLI to Antigravity CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).

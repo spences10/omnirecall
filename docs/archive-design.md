@@ -199,11 +199,12 @@ a live source check.
 
 ## Format support
 
-Pi, Claude Code and Codex use JSONL readers; OpenCode and svarness use
-read-only SQLite snapshots. Both produce the same core import result.
-A resume checkpoint is optional; an adapter can simply reread a
-changed session. Agent-specific ordering, content and identity belong
-in adapters.
+Pi, Claude Code, Codex and Antigravity CLI use JSONL readers (with
+Antigravity CLI enriched by its read-only summary SQLite database);
+OpenCode and svarness use read-only SQLite snapshots. Both produce the
+same core import result. A resume checkpoint is optional; an adapter
+can simply reread a changed session. Agent-specific ordering, content
+and identity belong in adapters.
 
 Schema baseline and future migration registration are described beside
 [the migration runner](../packages/core/src/migrations/README.md).
@@ -259,52 +260,107 @@ multiple sessions can refer to the same physical database path.
 
 ### svarness storage
 
-The svarness adapter reads `state.db`, verified against svarness
-**0.6.0** with history schema version 9
-([schema](https://github.com/spences10/svarness/blob/main/packages/history/src/schema.sql)).
-It refuses any other `history` version in `schema_versions`. The store
-is found at `$XDG_STATE_HOME/svarness`, defaulting to
-`~/.local/state/svarness`; a store moved with `SVARNESS_DB_PATH` is
-not discovered.
+The svarness adapter reads split storage (`history.db` plus optional
+`observability.db`), verified against svarness **0.30.0** with SQLite
+`PRAGMA user_version = 1`. Legacy single-file `state.db` stores and
+other schema versions are explicitly unsupported. The store is found
+at `SVARNESS_DB_PATH` (mapping `.db`/`.sqlite` file paths to their
+parent directory) or `$XDG_STATE_HOME/svarness`, defaulting to
+`~/.local/state/svarness`; a custom `database_path` in svarness's
+`config.json` can be passed via `--svarness-root`.
+
+Existing OmniRecall archives containing sessions previously imported
+from legacy `state.db` can be migrated in place once with:
+
+```bash
+node tools/migrate-svarness-archive.ts
+```
+
+This re-keys archived `state.db` sessions to `history.db` so the next
+sync updates them in place without creating duplicates while keeping
+any archived sessions deleted from svarness.
 
 One import unit is one session in one workspace, read in a read-only
 transaction that includes committed WAL data. Session ids are only
 unique within a workspace, so the unit key carries both.
 
-- `sessions`, `turns`, `messages`: each turn is one user and one
-  assistant row. Their text is the dialogue. `parts_json` supplies
-  thinking as `reasoning`; commands, file changes and the check result
-  as `operation`; and a compaction summary as `summary`. Images,
-  widgets and views stay in the raw record only.
-- `model_requests` (telemetry): messages have no time of their own. A
-  user message takes the start of its turn's first request and the
-  reply takes the end of its last. Without this table messages have no
-  timestamp and the session is dated by `sessions.updated`.
-- `tool_calls` (telemetry): one `tool_call` per row, placed between
-  the prompt and the reply. svarness deletes a rewound turn's
-  telemetry, so these rows match the saved transcript.
-- `events` (observability): the finished event with the same call ID
-  supplies the call's arguments and its output as `tool_result`.
-  svarness redacts these payloads and caps them at 32,000 characters.
-  `run_command` output is not taken from here, because the reply's
-  command part already holds it.
+- `history.db` (`sessions`, `turns`, `messages`): each turn holds user
+  and assistant rows. Their text is the dialogue. `parts_json` durably
+  supplies `saved_request` turn timestamps, `tool_context` tool calls
+  and tool results, `thinking` as `reasoning`, user and assistant
+  `commands`, `changes` and `check` as `operation`, and `compaction`
+  as `summary`. `run_command` tool results are omitted when
+  `parts_json.commands` already holds the command output. Images,
+  widgets, reads, deliveries and views stay in the raw record only.
+- `observability.db` (`events`, optional): `type = 'request'` rows
+  provide fallback turn timestamps when `saved_request` is absent;
+  `type = 'tool_end'` rows supplement tool calls and outputs whose
+  `call_id` is not already in `parts_json.tool_context` (such as
+  Codemode `tool_scope = 'nested'` calls, turns without `tool_context`
+  or in-progress turns). Deleting `observability.db` does not break
+  sync or lose durable `history.db` evidence.
 
-svarness deletes events after 14 days. The session fingerprint
-therefore leaves the event log out: a session that is otherwise
-unchanged is not reimported, and keeps the arguments and output
-already archived. Known gaps:
+svarness prunes `observability.db` after 14 days or 100,000 events.
+The session fingerprint therefore covers `history.db` only: an
+unchanged session is not reimported when observability events are
+pruned, keeping any supplemental evidence already archived. Known
+gaps:
 
-- A session that changes after its events were pruned is reimported
-  without them; those calls keep only the tool name. The same happens
-  to every session when the parser version changes.
-- A session first synced more than 14 days after it ran has tool names
-  but no arguments or output, apart from commands.
+- A session that changes after its observability events were pruned is
+  reimported without those supplemental nested/legacy events, while
+  durable `tool_context` calls and results in `history.db` remain.
 - Agent sessions link to their coordinator and branches to their
-  parent; a branch's `parent_turn` and the agent's spawning call stay
-  in the raw session row.
+  parent; a branch's `parent_turn`, `agent_call`, and `team_mail` rows
+  stay outside indexed dialogue.
 - Events of sessions that were never saved or were deleted are not
   imported.
 
 A rewind replaces the stored projection on the next sync, as with
 OpenCode. Messages are identified by turn and message ordinal, not by
 SQLite row id, which svarness can reuse.
+
+### Antigravity CLI storage
+
+The Antigravity CLI adapter reads
+`brain/<uuid>/.system_generated/logs/transcript_full.jsonl` under
+`~/.gemini/antigravity-cli`, enriched by optional read-only SQLite
+metadata from `conversation_summaries.db` (verified against `agy`
+**1.6.6** and `summarystore_meta.schema_version = 4`). It keeps CLI
+stores separate from IDE/App stores and does not read protobuf blobs
+in `conversations/<uuid>.db`.
+
+One import unit is one conversation's `transcript_full.jsonl`. The
+adapter prefers `transcript_full.jsonl` over `transcript.jsonl`
+because the compact transcript truncates large tool outputs and
+re-quotes string tool arguments. Fingerprints cover both the
+transcript file stats and the conversation's metadata fields in
+`conversation_summaries.db` (`title`, `workspace_uris`,
+`parent_conversation_id`, `spawner_conversation_id`, `agent_name`,
+`non_top_level`), so title edits trigger a refresh even without new
+transcript lines. Append-only growth reuses the verified prefix; an
+in-place rewrite falls back to a full reread.
+
+- `USER_INPUT`: unwraps the `<USER_REQUEST>...</USER_REQUEST>` body
+  for searchable user dialogue while keeping `<ADDITIONAL_METADATA>`,
+  `<USER_SETTINGS_CHANGE>` and `media` attachments in the raw record.
+- `PLANNER_RESPONSE`: extracts `content` as assistant dialogue,
+  `thinking` as `reasoning` and `tool_calls` as `tool_call`.
+- `GENERIC`: pairs in order with preceding `PLANNER_RESPONSE` tool
+  calls as `tool_result` (marked `state: in_progress` while
+  `status === 'RUNNING'`).
+- `SYSTEM_MESSAGE`: retained as `context` (`role: system`), including
+  background task notifications and subagent task assignments.
+- `CHECKPOINT`: retained as `summary` (`role: system`), appearing in
+  `outline`.
+- Unknown step types remain in raw records and mark session parts
+  `state: unknown`.
+
+Known gaps:
+
+- Subagent sessions (`non_top_level = 1`) have empty titles in
+  `conversation_summaries.db` and receive their prompt as a step-0
+  `SYSTEM_MESSAGE`; they link to their parent via `child_session` and
+  index assistant replies as normal dialogue.
+- Media attachments (`media`) remain in raw records only.
+- If `conversation_summaries.db` is absent, transcripts still import
+  with empty project, null title and no parent link.

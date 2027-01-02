@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { antigravity_adapter } from '../../../packages/adapter-antigravity/src/index.ts';
 import { claude_adapter } from '../../../packages/adapter-claude/src/index.ts';
 import { codex_adapter } from '../../../packages/adapter-codex/src/index.ts';
 import { opencode_adapter } from '../../../packages/adapter-opencode/src/index.ts';
@@ -81,19 +82,37 @@ export const agents: AgentSupport[] = [
 		agent: 'svarness',
 		adapter: svarness_adapter,
 		root_flag: 'svarness-root',
-		root_help: 'svarness state directory containing state.db',
+		root_help: 'svarness state directory containing history.db',
 		async default_root(home) {
-			const root = join(
-				process.env.XDG_STATE_HOME || join(home, '.local', 'state'),
-				'svarness',
-			);
-			return (await present(join(root, 'state.db'), true))
+			const configured = process.env.SVARNESS_DB_PATH;
+			if (configured === ':memory:') return undefined;
+			const root = configured
+				? /\.(db|sqlite|sqlite3)$/i.test(configured)
+					? dirname(configured)
+					: configured
+				: join(
+						process.env.XDG_STATE_HOME ||
+							join(home, '.local', 'state'),
+						'svarness',
+					);
+			return (await present(join(root, 'history.db'), true))
 				? root
 				: undefined;
+		},
+	},
+	{
+		agent: 'antigravity',
+		adapter: antigravity_adapter,
+		root_flag: 'antigravity-root',
+		root_help:
+			'Antigravity CLI data directory containing brain/ transcripts',
+		async default_root(home) {
+			const root = join(home, '.gemini', 'antigravity-cli');
+			return (await present(join(root, 'brain'))) ? root : undefined;
 		},
 	},
 ];
 
 const names = agents.map(({ agent }) => agent);
-/** "pi, codex, claude, opencode, or svarness" */
+/** "pi, codex, claude, opencode, svarness, or antigravity" */
 export const agent_list = `${names.slice(0, -1).join(', ')}, or ${names.at(-1)}`;
