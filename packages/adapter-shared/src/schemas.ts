@@ -261,8 +261,9 @@ export const opencode_compaction_schema = v.looseObject({
 	recent: v.string(),
 });
 
-// svarness stores one user and one assistant row per turn; the rest of a turn
-// is in parts_json and in its telemetry and observability tables.
+// svarness stores one user and one assistant row per turn in history.db;
+// turn parts, durable request timing and tool context live in parts_json,
+// with optional supplemental events in observability.db.
 const nullable_text = v.nullish(metadata_schema);
 export const svarness_session_schema = v.looseObject({
 	workspace: v.string(),
@@ -303,22 +304,32 @@ export const svarness_parts_schema = v.looseObject({
 		v.array(v.looseObject({ path: v.string(), status: v.string() })),
 	),
 	compaction: v.optional(v.looseObject({ summary: v.string() })),
+	saved_request: v.optional(
+		v.looseObject({
+			started_at: epoch_schema,
+			ended_at: epoch_schema,
+		}),
+	),
+	tool_context: v.optional(
+		v.looseObject({
+			messages: v.array(plain_object),
+		}),
+	),
 });
 export const svarness_request_schema = v.looseObject({
 	turn_ordinal: count_schema,
 	started_at: epoch_schema,
 	ended_at: epoch_schema,
 });
-export const svarness_tool_schema = v.looseObject({
-	turn_ordinal: count_schema,
-	ordinal: count_schema,
-	call_id: identity_schema,
-	name: identity_schema,
-	started_at: epoch_schema,
-	ended_at: epoch_schema,
-});
 export const svarness_event_schema = v.looseObject({
+	id: count_schema,
+	turn_ordinal: count_schema,
+	sequence: count_schema,
+	ts: epoch_schema,
+	duration_ms: v.nullish(count_schema),
 	call_id: identity_schema,
+	tool_name: v.nullish(identity_schema),
+	tool_scope: v.nullish(identity_schema),
 	payload_json: json_column,
 });
 
