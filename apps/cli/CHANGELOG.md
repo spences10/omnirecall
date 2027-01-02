@@ -1,5 +1,22 @@
 # omnirecall
 
+## 0.0.9
+
+### Patch Changes
+
+- 0baeb69: Import Antigravity CLI (`agy`) sessions from
+  `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`
+  enriched with read-only `conversation_summaries.db` metadata:
+  dialogue, thinking, paired tool calls/results, system context,
+  compaction checkpoints and subagent parent links.
+- 8bbb5b3: Update svarness imports for 0.30.0 split storage
+  (`history.db` + optional `observability.db`,
+  `PRAGMA user_version = 1`), reading durable `saved_request`
+  timestamps and `tool_context` tool calls/outputs from `history.db`,
+  discovering `SVARNESS_DB_PATH`, and dropping legacy `state.db`
+  support. Run `node tools/migrate-svarness-archive.ts` once to
+  migrate previously archived `state.db` sessions in place.
+
 ## 0.0.8
 
 ### Patch Changes
