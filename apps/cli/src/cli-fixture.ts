@@ -34,6 +34,7 @@ export function run_cli(args: string[], env: NodeJS.ProcessEnv = {}) {
 			CODEX_HOME: join(isolated_home, '.codex'),
 			XDG_DATA_HOME: join(isolated_home, '.local', 'share'),
 			XDG_STATE_HOME: join(isolated_home, '.local', 'state'),
+			SVARNESS_DB_PATH: '',
 			NO_COLOR: '1',
 			...env,
 		},

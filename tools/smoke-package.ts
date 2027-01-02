@@ -12,7 +12,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { create_fixture as create_antigravity } from '../packages/adapter-antigravity/src/fixtures.ts';
 import { create_fixture as create_opencode } from '../packages/adapter-opencode/src/fixtures.ts';
+import { create_fixture as create_svarness } from '../packages/adapter-svarness/src/fixtures.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const scratch = mkdtempSync(join(tmpdir(), 'omnirecall-package-'));
@@ -99,6 +101,7 @@ try {
 		CODEX_HOME: join(home, '.codex'),
 		XDG_DATA_HOME: join(home, '.local', 'share'),
 		XDG_STATE_HOME: join(home, '.local', 'state'),
+		SVARNESS_DB_PATH: '',
 	};
 	const db = join(scratch, 'archive.sqlite');
 	const cli = (args: string[]) =>
@@ -150,8 +153,48 @@ try {
 	} finally {
 		opencode.close();
 	}
+	const svarness_root = join(home, '.local', 'state', 'svarness');
+	mkdirSync(svarness_root, { recursive: true });
+	const svarness = create_svarness(svarness_root);
+	try {
+		assert.equal(
+			cli(['sync', '--agent', 'svarness']).sessions_updated,
+			1,
+		);
+		assert.equal(
+			cli(['sync', '--agent', 'svarness']).files_skipped,
+			1,
+		);
+		assert.equal(
+			cli(['search', 'svarnessneedle', '--agent', 'svarness'])
+				.results[0].agent,
+			'svarness',
+		);
+	} finally {
+		svarness.close();
+	}
+	const antigravity_root = join(home, '.gemini', 'antigravity-cli');
+	mkdirSync(antigravity_root, { recursive: true });
+	const antigravity = create_antigravity(antigravity_root);
+	try {
+		assert.equal(
+			cli(['sync', '--agent', 'antigravity']).sessions_updated,
+			1,
+		);
+		assert.equal(
+			cli(['sync', '--agent', 'antigravity']).files_skipped,
+			1,
+		);
+		assert.equal(
+			cli(['search', 'antigravityneedle', '--agent', 'antigravity'])
+				.results[0].agent,
+			'antigravity',
+		);
+	} finally {
+		antigravity.close();
+	}
 	console.log(
-		'Packed package: isolated install, Pi/OpenCode sync, repeat sync, search and read passed.',
+		'Packed package: isolated install, Pi/OpenCode/svarness/Antigravity sync, repeat sync, search and read passed.',
 	);
 } finally {
 	rmSync(scratch, { recursive: true, force: true });

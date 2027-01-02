@@ -7,10 +7,10 @@
 Find answers in your past coding conversations—even when they happened
 in a different agent.
 
-OmniRecall searches Pi, Codex, Claude Code, OpenCode, and svarness
-session histories in one local archive. Recover a decision, find a
-command that worked, or give your current assistant the context it
-needs to continue earlier work.
+OmniRecall searches Pi, Codex, Claude Code, OpenCode, svarness, and
+Antigravity CLI session histories in one local archive. Recover a
+decision, find a command that worked, or give your current assistant
+the context it needs to continue earlier work.
 
 ![omnirecall: search your past Pi, Codex, Claude Code and OpenCode sessions](./assets/omnirecall-package-preview.png)
 
@@ -138,10 +138,13 @@ decoding shared metadata.
 
 Supports Pi v3, Codex paginated histories, Claude Code transcripts
 (including separate subagent sessions), OpenCode v2 SQLite session
-projections verified against OpenCode 2.0.22, and svarness history
-schema version 9 verified against svarness 0.6.0. Claude team/task
-files, legacy Codex histories, older OpenCode SQLite/JSON layouts, and
-other svarness history versions are not supported.
+projections verified against OpenCode 2.0.22, svarness split storage
+(`history.db` + optional `observability.db`, `user_version = 1`)
+verified against svarness 0.30.0, and Antigravity CLI (`agy`)
+transcripts verified against `agy` 1.6.6. Claude team/task files,
+legacy Codex histories, older OpenCode SQLite/JSON layouts, legacy
+svarness `state.db` files, and Antigravity IDE/App stores are not
+supported.
 
 ### OpenCode
 
@@ -164,9 +167,11 @@ Event-log replay and pending inbox messages are not imported.
 
 ### svarness
 
-Sync automatically discovers `$XDG_STATE_HOME/svarness/state.db`,
-defaulting to `~/.local/state/svarness/state.db`. To select svarness
-or use a different state directory:
+Sync automatically discovers `SVARNESS_DB_PATH` or
+`$XDG_STATE_HOME/svarness/history.db`, defaulting to
+`~/.local/state/svarness/history.db` (and reads optional
+`observability.db` alongside it). To select svarness or use a
+different state directory:
 
 ```bash
 pnpx omnirecall sync --agent svarness
@@ -174,9 +179,35 @@ pnpx omnirecall sync --svarness-root /path/to/svarness
 pnpx omnirecall search "migration" --agent svarness
 ```
 
-The database is opened read-only. Imports retain conversation text,
-thinking, commands, file changes and tool calls. Tool arguments and
-output come from svarness's event log, which it prunes after 14 days,
-so sync within that time to keep them. See
-[svarness storage](docs/archive-design.md#svarness-storage) for
+Both databases are opened read-only. Imports retain conversation text,
+durable `saved_request` timestamps, durable `tool_context` tool calls
+and outputs, thinking, commands, file changes, checks and compaction
+summaries, supplemented by `observability.db` when present. If you
+previously synced svarness from legacy `state.db`, run the one-time
+archive migration before syncing:
+
+```bash
+node tools/migrate-svarness-archive.ts
+```
+
+See [svarness storage](docs/archive-design.md#svarness-storage) for
 details and known gaps.
+
+### Antigravity CLI (`agy`)
+
+Sync automatically discovers `~/.gemini/antigravity-cli` when `brain/`
+transcripts are present. To select Antigravity CLI or use a different
+data directory:
+
+```bash
+pnpx omnirecall sync --agent antigravity
+pnpx omnirecall sync --antigravity-root /path/to/antigravity-cli
+pnpx omnirecall search "migration" --agent antigravity
+```
+
+Imports read
+`brain/<uuid>/.system_generated/logs/transcript_full.jsonl` and enrich
+sessions with titles, workspace paths and subagent parent links from
+read-only `conversation_summaries.db`. See
+[Antigravity CLI storage](docs/archive-design.md#antigravity-cli-storage)
+for details and known gaps.

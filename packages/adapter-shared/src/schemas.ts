@@ -261,8 +261,9 @@ export const opencode_compaction_schema = v.looseObject({
 	recent: v.string(),
 });
 
-// svarness stores one user and one assistant row per turn; the rest of a turn
-// is in parts_json and in its telemetry and observability tables.
+// svarness stores one user and one assistant row per turn in history.db;
+// turn parts, durable request timing and tool context live in parts_json,
+// with optional supplemental events in observability.db.
 const nullable_text = v.nullish(metadata_schema);
 export const svarness_session_schema = v.looseObject({
 	workspace: v.string(),
@@ -303,23 +304,69 @@ export const svarness_parts_schema = v.looseObject({
 		v.array(v.looseObject({ path: v.string(), status: v.string() })),
 	),
 	compaction: v.optional(v.looseObject({ summary: v.string() })),
+	saved_request: v.optional(
+		v.looseObject({
+			started_at: epoch_schema,
+			ended_at: epoch_schema,
+		}),
+	),
+	tool_context: v.optional(
+		v.looseObject({
+			messages: v.array(plain_object),
+		}),
+	),
 });
 export const svarness_request_schema = v.looseObject({
 	turn_ordinal: count_schema,
 	started_at: epoch_schema,
 	ended_at: epoch_schema,
 });
-export const svarness_tool_schema = v.looseObject({
-	turn_ordinal: count_schema,
-	ordinal: count_schema,
-	call_id: identity_schema,
-	name: identity_schema,
-	started_at: epoch_schema,
-	ended_at: epoch_schema,
-});
 export const svarness_event_schema = v.looseObject({
+	id: count_schema,
+	turn_ordinal: count_schema,
+	sequence: count_schema,
+	ts: epoch_schema,
+	duration_ms: v.nullish(count_schema),
 	call_id: identity_schema,
+	tool_name: v.nullish(identity_schema),
+	tool_scope: v.nullish(identity_schema),
 	payload_json: json_column,
+});
+
+// Antigravity CLI stores step records in brain/<uuid>/.system_generated/logs/transcript_full.jsonl
+// and session metadata in conversation_summaries.db.
+const json_string_array = v.pipe(
+	v.string(),
+	v.parseJson(),
+	v.array(v.string()),
+);
+export const antigravity_summary_schema = v.looseObject({
+	conversation_id: identity_schema,
+	title: v.string(),
+	workspace_uris: json_string_array,
+	parent_conversation_id: v.string(),
+	spawner_conversation_id: v.string(),
+	agent_name: v.string(),
+	status: v.string(),
+	non_top_level: v.union([v.number(), v.boolean()]),
+});
+export const antigravity_tool_call_schema = v.looseObject({
+	name: identity_schema,
+	args: v.optional(v.unknown()),
+});
+export const antigravity_step_schema = v.looseObject({
+	step_index: count_schema,
+	source: identity_schema,
+	type: identity_schema,
+	status: identity_schema,
+	created_at: timestamp_schema,
+	content: v.optional(v.string()),
+	thinking: v.optional(v.string()),
+	tool_calls: v.optional(v.array(antigravity_tool_call_schema)),
+	error: v.optional(v.string()),
+	exit_code: v.optional(v.number()),
+	model: v.optional(v.string()),
+	response_id: v.optional(v.string()),
 });
 
 export function validate_source<S extends v.GenericSchema>(

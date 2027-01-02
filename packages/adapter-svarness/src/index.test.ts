@@ -12,31 +12,28 @@ import {
 	create_fixture,
 	event,
 	events,
+	history_schema,
 	message,
 	messages,
-	put_event,
 	put_message,
 	put_session,
-	put_tool,
+	put_tool_event,
 	requests,
-	schema,
 	session,
 	session_id,
 	started,
-	tool,
-	tools,
 } from './fixtures.ts';
 import { parse_svarness, svarness_adapter } from './index.ts';
+
 const options = { limit: 100, offset: 0, context: 2 };
 const full = () => ({
 	session: session(),
 	messages: messages(),
 	requests: requests(),
-	tools: tools(),
 	events: events(),
 });
 
-test('dialogue, parts and tool calls keep turn order, turn times and original rows', () => {
+test('dialogue, durable tool_context, parts and supplemental observability events keep turn order and original rows', () => {
 	const parsed = parse_svarness(full());
 	expect(parsed.messages.map((m) => m.content)).toEqual([
 		'Prepare the database',
@@ -51,33 +48,38 @@ test('dialogue, parts and tool calls keep turn order, turn times and original ro
 	);
 	expect(parsed.timestamp).toBe(new Date(started).toISOString());
 	expect(parsed.messages[1]!.parent_id).toBe('0:0');
-	// Tool calls sit between the prompt and the reply that used them.
+	// Supplemental nested event sits before the reply; durable tool_context calls
+	// stay on the reply record without duplicating call_read or run_command output.
 	expect(parsed.parts!.map((m) => m.kind)).toEqual([
 		'tool_call',
 		'tool_result',
 		'tool_call',
 		'tool_call',
+		'tool_result',
 		'reasoning',
 		'operation',
 		'operation',
 		'operation',
 	]);
+	expect(parsed.parts![0]!.content).toBe('list\n{"dir":"src"}');
 	expect(parsed.parts![1]).toMatchObject({
-		content: 'tooloutputneedle schema details',
+		content: 'nestedoutputneedle files',
 		parent_id: parsed.parts![0]!.native_id,
 	});
-	expect(parsed.parts![0]!.content).toBe(
+	expect(parsed.parts![2]!.content).toBe(
 		'read\n{"path":"schema.ts"}',
 	);
-	// A pruned event leaves the call's name; run_command output is the command part.
-	expect(parsed.parts![3]!.content).toBe('list');
-	expect(parsed.parts![5]!.content).toBe(
+	expect(parsed.parts![4]).toMatchObject({
+		content: 'tooloutputneedle schema details',
+		parent_id: parsed.parts![2]!.native_id,
+	});
+	expect(parsed.parts![6]!.content).toBe(
 		'pnpm test\ncommandneedle 12 passed',
 	);
-	expect(parsed.parts![6]!.content).toBe(
+	expect(parsed.parts![7]!.content).toBe(
 		'applied src/changedneedle.ts',
 	);
-	expect(parsed.parts![4]!.timestamp).toBe(
+	expect(parsed.parts![5]!.timestamp).toBe(
 		new Date(started + 100).toISOString(),
 	);
 	const orders = parsed.records!.map((r) => r.source_order);
@@ -85,45 +87,44 @@ test('dialogue, parts and tool calls keep turn order, turn times and original ro
 	expect(parsed.records!.map((r) => r.native_type)).toEqual([
 		'session',
 		'user',
-		'tool_call',
-		'tool_call',
-		'tool_call',
+		'tool_end',
 		'assistant',
 		'user',
 		'assistant',
 	]);
 	const reply = messages()[1]!;
-	const preserved = parsed.records![5]!;
+	const preserved = parsed.records![3]!;
 	expect(JSON.parse(preserved.raw_json)).toEqual({
 		...reply,
 		parts_json: JSON.parse(reply.parts_json!),
 	});
 	expect(preserved.raw_json).toContain(reply.parts_json!);
 	expect(JSON.parse(parsed.records![2]!.raw_json)).toEqual({
-		tool_call: tools()[0],
-		event: {
-			...events()[0],
-			payload_json: JSON.parse(events()[0]!.payload_json),
-		},
+		...events()[1],
+		payload_json: JSON.parse(events()[1]!.payload_json),
 	});
-	expect(JSON.parse(parsed.records![4]!.raw_json).event).toBeNull();
-	// The widget part is retained raw only.
+	// The session row is unindexed; widgets stay raw only inside the indexed reply.
 	expect(parsed.unindexed_records).toBe(1);
 });
 
-test('a store without telemetry or events still imports dated by the session', () => {
+test('history.db alone keeps saved_request timestamps and durable tool_context without observability.db', () => {
 	const parsed = parse_svarness({
 		session: session(),
 		messages: messages(),
 	});
 	expect(parsed.messages).toHaveLength(4);
-	expect(parsed.messages.every((m) => m.timestamp === null)).toBe(
-		true,
-	);
-	expect(parsed.timestamp).toBe(
-		new Date(session().updated).toISOString(),
-	);
+	// Turn 0 has saved_request; turn 1 has no saved_request or observability row.
+	expect(parsed.messages.map((m) => m.timestamp)).toEqual([
+		new Date(started).toISOString(),
+		new Date(started + 4000).toISOString(),
+		null,
+		null,
+	]);
+	expect(parsed.timestamp).toBe(new Date(started).toISOString());
 	expect(parsed.parts!.map((m) => m.kind)).toEqual([
+		'tool_call',
+		'tool_call',
+		'tool_result',
 		'reasoning',
 		'operation',
 		'operation',
@@ -131,7 +132,7 @@ test('a store without telemetry or events still imports dated by the session', (
 	]);
 });
 
-test('agents, branches and compaction summaries are explicit', () => {
+test('agents, branches, user commands and compaction summaries are explicit', () => {
 	const agent = parse_svarness({
 		session: {
 			...session(),
@@ -141,6 +142,13 @@ test('agents, branches and compaction summaries are explicit', () => {
 		messages: [
 			message(0, 0, 'user', 'Continue', {
 				compaction: { summary: 'summaryneedle earlier turns' },
+				commands: [
+					{
+						command: 'git status',
+						output: 'clean tree',
+						started_at: started + 50,
+					},
+				],
 			}),
 		],
 	});
@@ -157,6 +165,11 @@ test('agents, branches and compaction summaries are explicit', () => {
 		kind: 'summary',
 		role: 'system',
 		content: 'summaryneedle earlier turns',
+	});
+	expect(agent.parts![1]).toMatchObject({
+		kind: 'operation',
+		role: 'user',
+		content: 'git status\nclean tree',
 	});
 	const branch = parse_svarness({
 		session: { ...session(), parent_id: 'origin', parent_turn: 2 },
@@ -194,13 +207,23 @@ test.each([
 			}),
 		],
 	},
+	{
+		messages: [
+			message(0, 1, 'assistant', 'x', {
+				saved_request: {
+					started_at: -1,
+					ended_at: 1,
+					note: 'private payload',
+				},
+			}),
+		],
+	},
 	{ messages: [messages()[0]!, messages()[0]!] },
 	{ requests: [{ turn_ordinal: 0, started_at: -1, ended_at: 1 }] },
-	{ tools: [{ ...tool(0, 'c', 'read'), call_id: '' }] },
 	{
 		events: [
 			{
-				...event(1, 'call_read', {}),
+				...event(1, 'call_nested', 'list', {}),
 				payload_json: '{ malformed private payload',
 			},
 		],
@@ -219,24 +242,30 @@ test.each([
 	},
 );
 
-test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events keep archived tool evidence', async () => {
+test('live WAL snapshots catch growth, rewinds and malformed rows; pruned observability keeps archived evidence', async () => {
 	const root = temp_dir('omni-svarness-');
-	const path = join(root, 'state.db');
-	let writer: DatabaseSync | undefined = create_fixture(path);
+	const history_path = join(root, 'history.db');
+	let fixture: ReturnType<typeof create_fixture> | undefined =
+		create_fixture(root);
 	const archive = new Archive(':memory:');
 	const source = source_config('svarness', root);
 	try {
-		put_session(writer, '22222222-2222-4222-8222-222222222222', {
-			agent_of: session_id,
-			agent_name: 'reviewer',
-		});
-		const main_bytes = readFileSync(path);
-		const wal_bytes = readFileSync(path + '-wal');
+		put_session(
+			fixture.history,
+			fixture.observability,
+			'22222222-2222-4222-8222-222222222222',
+			{
+				agent_of: session_id,
+				agent_name: 'reviewer',
+			},
+		);
+		const main_bytes = readFileSync(history_path);
+		const wal_bytes = readFileSync(history_path + '-wal');
 		expect(
 			await sync(archive, [source], [svarness_adapter]),
 		).toMatchObject({ status: 'ok', sessions_updated: 2 });
-		expect(readFileSync(path)).toEqual(main_bytes);
-		expect(readFileSync(path + '-wal')).toEqual(wal_bytes);
+		expect(readFileSync(history_path)).toEqual(main_bytes);
+		expect(readFileSync(history_path + '-wal')).toEqual(wal_bytes);
 		expect(
 			await sync(archive, [source], [svarness_adapter]),
 		).toMatchObject({
@@ -272,6 +301,9 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 			focused_read(archive, message_ref(output), 1, 0, 1000)
 				.messages[0]!.kind,
 		).toBe('tool_call');
+		expect(
+			archive.search('nestedoutputneedle', tool_scope),
+		).toHaveLength(1);
 		// The command's output is archived once, with the reply.
 		expect(
 			archive
@@ -286,25 +318,33 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 			}),
 		).toHaveLength(1);
 
-		// svarness prunes old events; an unchanged session is not reimported.
-		writer.exec('DELETE FROM events');
+		// svarness prunes old observability events; unchanged sessions are not reimported.
+		fixture.observability!.exec('DELETE FROM events');
 		expect(
 			await sync(archive, [source], [svarness_adapter]),
 		).toMatchObject({ sessions_updated: 0, files_skipped: 2 });
 		expect(
-			archive.search('tooloutputneedle', tool_scope),
+			archive.search('nestedoutputneedle', tool_scope),
 		).toHaveLength(1);
 
-		// A new call arrives with its event and row together.
-		put_tool(writer, tool(0, 'call_new', 'read', 1));
-		put_event(
-			writer,
-			event(9, 'call_new', {
-				arguments: { path: 'b.ts' },
-				output: 'growthoutputneedle',
-			}),
+		// A new turn arrives with a new observability event and durable message.
+		put_tool_event(
+			fixture.observability!,
+			event(
+				9,
+				'call_new',
+				'read',
+				{
+					arguments: { path: 'b.ts' },
+					output: 'growthoutputneedle',
+				},
+				{ turn_ordinal: 1, sequence: 9 },
+			),
 		);
-		put_message(writer, message(2, 0, 'user', 'growthneedle'));
+		put_message(
+			fixture.history,
+			message(2, 0, 'user', 'growthneedle'),
+		);
 		expect(
 			await sync(archive, [source], [svarness_adapter]),
 		).toMatchObject({ sessions_updated: 1, files_skipped: 1 });
@@ -312,18 +352,17 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 		expect(
 			archive.search('growthoutputneedle', tool_scope),
 		).toHaveLength(1);
+		// Durable tool_context survived even after observability.db was wiped.
+		expect(
+			archive.search('tooloutputneedle', tool_scope),
+		).toHaveLength(1);
 
-		// A rewind trims the later turns and rewrites the reply in place.
-		writer
+		// A rewind trims later turns and rewrites the reply in place.
+		fixture.history
 			.prepare('DELETE FROM turns WHERE session_id=? AND ordinal>0')
 			.run(session_id);
-		writer
-			.prepare(
-				'DELETE FROM tool_calls WHERE session_id=? AND turn_ordinal>0',
-			)
-			.run(session_id);
 		put_message(
-			writer,
+			fixture.history,
 			message(0, 1, 'assistant', 'correctedneedle current answer'),
 		);
 		expect(
@@ -336,7 +375,7 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 			focused_read(archive, ref, 0, 0, 1000).messages[0]!.content,
 		).toBe('correctedneedle current answer');
 
-		writer
+		fixture.history
 			.prepare(
 				"UPDATE messages SET parts_json='{private malformed payload' WHERE text LIKE 'correctedneedle%'",
 			)
@@ -349,9 +388,9 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 		expect(
 			focused_read(archive, ref, 0, 0, 1000).messages[0]!.content,
 		).toBe('correctedneedle current answer');
-		writer.close();
-		writer = undefined;
-		rmSync(path);
+		fixture.close();
+		fixture = undefined;
+		rmSync(history_path);
 		expect(
 			(await sync(archive, [source], [svarness_adapter])).status,
 		).toBe('partial');
@@ -361,17 +400,17 @@ test('live WAL snapshots catch growth, rewinds and malformed rows; pruned events
 				.source_status,
 		).toBe('missing');
 	} finally {
-		writer?.close();
+		fixture?.close();
 		archive.close();
 	}
 });
 
 test('the same session id in two workspaces imports as two sessions', async () => {
 	const root = temp_dir('omni-svarness-workspaces-');
-	const writer = create_fixture(join(root, 'state.db'));
+	const fixture = create_fixture(root);
 	const archive = new Archive(':memory:');
 	try {
-		writer
+		fixture.history
 			.prepare(
 				"INSERT INTO sessions (workspace, id, title, updated) VALUES ('/synthetic/other', ?, 'Other workspace', ?)",
 			)
@@ -385,53 +424,52 @@ test('the same session id in two workspaces imports as two sessions', async () =
 		).toMatchObject({ status: 'ok', sessions_updated: 2 });
 		expect(archive.sessions(options)).toHaveLength(2);
 	} finally {
-		writer.close();
+		fixture.close();
 		archive.close();
 	}
 });
 
 test('uncommitted writes stay invisible', async () => {
 	const root = temp_dir('omni-svarness-concurrent-');
-	const writer = create_fixture(join(root, 'state.db'));
+	const fixture = create_fixture(root);
 	try {
 		const unit = (await svarness_adapter.discover(root))[0]!;
 		const before = await svarness_adapter.fingerprint!(unit);
-		writer.exec('BEGIN');
+		fixture.history.exec('BEGIN');
 		put_message(
-			writer,
+			fixture.history,
 			message(1, 1, 'assistant', 'uncommittedneedle'),
 		);
 		expect(await svarness_adapter.fingerprint!(unit)).toBe(before);
-		writer.exec('COMMIT');
+		fixture.history.exec('COMMIT');
 		expect(await svarness_adapter.fingerprint!(unit)).not.toBe(
 			before,
 		);
 	} finally {
-		writer.close();
+		fixture.close();
 	}
 });
 
-test('other history versions, foreign databases and symlinks are explicitly unsupported', async () => {
+test('other schema versions, foreign databases and symlinks are explicitly unsupported; missing observability.db is allowed', async () => {
 	const root = temp_dir('omni-svarness-versions-');
-	const path = join(root, 'state.db');
-	create_fixture(path, 10).close();
+	const path = join(root, 'history.db');
+	create_fixture(root, { version: 2, observability: false }).close();
 	await expect(svarness_adapter.discover(root)).rejects.toThrow(
 		'other versions are unsupported',
 	);
 	rmSync(path);
 	const foreign = new DatabaseSync(path);
-	foreign.exec('CREATE TABLE sessions(id TEXT)');
+	foreign.exec(
+		'CREATE TABLE sessions(id TEXT); PRAGMA user_version=1;',
+	);
 	foreign.close();
 	await expect(svarness_adapter.discover(root)).rejects.toThrow(
 		'other versions are unsupported',
 	);
 	rmSync(path);
-	// History alone, without the telemetry and observability modules.
+	// history.db alone, without observability.db.
 	const bare = new DatabaseSync(path);
-	bare.exec(schema);
-	bare.exec(
-		"DROP TABLE model_requests; DROP TABLE tool_calls; DROP TABLE events; INSERT INTO schema_versions VALUES ('history', 9)",
-	);
+	bare.exec(`${history_schema} PRAGMA user_version=1;`);
 	bare
 		.prepare(
 			"INSERT INTO sessions (workspace, id, title, updated) VALUES ('/synthetic/bare', 'bare', 'Bare', ?)",
@@ -444,7 +482,9 @@ test('other history versions, foreign databases and symlinks are explicitly unsu
 	);
 	rmSync(path);
 	const target = join(root, 'target.db');
-	create_fixture(target).close();
+	const real = new DatabaseSync(target);
+	real.exec(`${history_schema} PRAGMA user_version=1;`);
+	real.close();
 	symlinkSync(target, path);
 	await expect(svarness_adapter.discover(root)).rejects.toThrow(
 		'not a symlink',

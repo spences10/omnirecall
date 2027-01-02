@@ -1,12 +1,14 @@
 // Synthetic data only; never copy developer histories into tests.
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
 export const started = 1_788_257_600_000;
 export const workspace = '/synthetic/svarness-project';
 export const session_id = '11111111-1111-4111-8111-111111111111';
-// The columns of svarness history version 9, telemetry 3 and observability 2,
+
+// The columns of svarness 0.30.0 history.db and observability.db (user_version 1),
 // without their indexes, triggers and full-text tables.
-export const schema = `
-CREATE TABLE schema_versions (module TEXT PRIMARY KEY, version INTEGER NOT NULL);
+export const history_schema = `
 CREATE TABLE sessions (
  workspace TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, updated INTEGER NOT NULL,
  parent_id TEXT, parent_turn INTEGER, pins_json TEXT, title_source TEXT NOT NULL DEFAULT 'derived',
@@ -22,25 +24,18 @@ CREATE TABLE messages (
  id INTEGER PRIMARY KEY, turn_id INTEGER NOT NULL REFERENCES turns (id) ON DELETE CASCADE,
  ordinal INTEGER NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, parts_json TEXT,
  UNIQUE (turn_id, ordinal)
-);
-CREATE TABLE model_requests (
- id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, session_id TEXT NOT NULL,
- turn_ordinal INTEGER NOT NULL, ordinal INTEGER NOT NULL,
- started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
- UNIQUE (workspace, session_id, turn_ordinal, ordinal)
-);
-CREATE TABLE tool_calls (
- id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, session_id TEXT NOT NULL,
- turn_ordinal INTEGER NOT NULL, ordinal INTEGER NOT NULL, call_id TEXT NOT NULL,
- name TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER NOT NULL,
- is_error INTEGER NOT NULL, result_bytes INTEGER NOT NULL,
- UNIQUE (workspace, session_id, turn_ordinal, ordinal)
-);
+);`;
+
+export const observability_schema = `
 CREATE TABLE events (
  id INTEGER PRIMARY KEY, workspace TEXT NOT NULL, session_id TEXT NOT NULL,
  turn_id TEXT NOT NULL, turn_ordinal INTEGER NOT NULL, sequence INTEGER NOT NULL,
- ts INTEGER NOT NULL, type TEXT NOT NULL, payload_json TEXT NOT NULL,
- truncated INTEGER NOT NULL DEFAULT 0, call_id TEXT, tool_name TEXT,
+ ts INTEGER NOT NULL, type TEXT NOT NULL, provider TEXT, model TEXT,
+ payload_json TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
+ call_id TEXT, tool_name TEXT, tool_scope TEXT, is_error INTEGER,
+ error_text TEXT, exit_code INTEGER, duration_ms INTEGER,
+ input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+ cache_write_tokens INTEGER, cost_usd REAL,
  UNIQUE (turn_id, sequence)
 );`;
 
@@ -63,6 +58,7 @@ export function session(id = session_id) {
 		thinking: null,
 	};
 }
+
 export function message(
 	turn_ordinal: number,
 	ordinal: number,
@@ -79,6 +75,7 @@ export function message(
 		parts_json: parts ? JSON.stringify(parts) : null,
 	};
 }
+
 export function messages() {
 	return [
 		message(0, 0, 'user', 'Prepare the database'),
@@ -88,6 +85,57 @@ export function messages() {
 			'assistant',
 			'Use svarnessneedle migrations safely',
 			{
+				saved_request: {
+					provider: 'synthetic',
+					model: 'synthetic-1',
+					started_at: started,
+					ended_at: started + 4000,
+					stop_reason: 'stop',
+				},
+				tool_context: {
+					text_end: 0,
+					messages: [
+						{
+							role: 'assistant',
+							timestamp: started + 1000,
+							content: [
+								{
+									type: 'toolCall',
+									id: 'call_read',
+									name: 'read',
+									arguments: { path: 'schema.ts' },
+								},
+								{
+									type: 'toolCall',
+									id: 'call_run',
+									name: 'run_command',
+									arguments: { command: 'pnpm test' },
+								},
+							],
+						},
+						{
+							role: 'toolResult',
+							toolCallId: 'call_read',
+							toolName: 'read',
+							timestamp: started + 1500,
+							content: [
+								{
+									type: 'text',
+									text: 'tooloutputneedle schema details',
+								},
+							],
+						},
+						{
+							role: 'toolResult',
+							toolCallId: 'call_run',
+							toolName: 'run_command',
+							timestamp: started + 2500,
+							content: [
+								{ type: 'text', text: 'commandneedle 12 passed' },
+							],
+						},
+					],
+				},
 				thinking: {
 					text: 'reasoningneedle private reasoning',
 					started_at: started + 100,
@@ -124,6 +172,7 @@ export function messages() {
 		message(1, 1, 'assistant', 'All checks confirmed'),
 	];
 }
+
 export function requests() {
 	return [
 		{
@@ -138,58 +187,58 @@ export function requests() {
 		},
 	];
 }
-export function tool(
-	ordinal: number,
-	call_id: string,
-	name: string,
-	turn_ordinal = 0,
-) {
-	return {
-		turn_ordinal,
-		ordinal,
-		call_id,
-		name,
-		started_at: started + 1000 + ordinal * 1000,
-		ended_at: started + 1500 + ordinal * 1000,
-		is_error: 0,
-		result_bytes: 10,
-	};
-}
-export function tools() {
-	return [
-		tool(0, 'call_read', 'read'),
-		tool(1, 'call_run', 'run_command'),
-		tool(2, 'call_list', 'list'),
-	];
-}
+
 export function event(
 	id: number,
 	call_id: string,
+	tool_name: string,
 	payload: Record<string, unknown>,
-	turn_id = 'run-current',
+	options: {
+		turn_ordinal?: number;
+		sequence?: number;
+		tool_scope?: string;
+		duration_ms?: number | null;
+		turn_id?: string;
+	} = {},
 ) {
 	return {
 		id,
-		turn_id,
-		ts: started + id,
+		turn_id: options.turn_id ?? 'run-current',
+		turn_ordinal: options.turn_ordinal ?? 0,
+		sequence: options.sequence ?? id,
+		ts: started + 1500 + id * 100,
+		duration_ms: options.duration_ms ?? 250,
 		call_id,
+		tool_name,
+		tool_scope: options.tool_scope ?? 'direct',
+		is_error: 0,
 		truncated: 0,
-		payload_json: JSON.stringify({ call_id, ...payload }),
+		payload_json: JSON.stringify({
+			call_id,
+			name: tool_name,
+			...payload,
+		}),
 	};
 }
-// `call_list` has no event: its arguments and output were pruned.
+
+// `call_read` duplicates tool_context and should not be emitted twice;
+// `call_nested` is a Codemode nested call that only exists in observability.db.
 export function events() {
 	return [
-		event(1, 'call_read', {
-			name: 'read',
+		event(1, 'call_read', 'read', {
 			arguments: { path: 'schema.ts' },
 			output: 'tooloutputneedle schema details',
 		}),
-		event(2, 'call_run', {
-			name: 'run_command',
-			arguments: { command: 'pnpm test' },
-			output: 'commandneedle 12 passed',
-		}),
+		event(
+			2,
+			'call_nested',
+			'list',
+			{
+				arguments: { dir: 'src' },
+				output: 'nestedoutputneedle files',
+			},
+			{ tool_scope: 'nested' },
+		),
 	];
 }
 
@@ -211,87 +260,98 @@ export function put_message(
 		ON CONFLICT(turn_id, ordinal) DO UPDATE SET role=excluded.role, text=excluded.text, parts_json=excluded.parts_json`,
 	).run(turn, row.ordinal, row.role, row.text, row.parts_json);
 }
-export function put_request(
+
+export function put_request_event(
 	db: DatabaseSync,
 	row: ReturnType<typeof requests>[number],
 	owner = session_id,
 ) {
 	db.prepare(
-		'INSERT INTO model_requests (workspace, session_id, turn_ordinal, ordinal, started_at, ended_at) VALUES (?,?,?,0,?,?)',
+		`INSERT INTO events (workspace, session_id, turn_id, turn_ordinal, sequence, ts, type, payload_json, duration_ms)
+		VALUES (?,?,?,?,?,?,'request','{}',?)`,
 	).run(
 		workspace,
 		owner,
+		`${owner}:req:${row.turn_ordinal}`,
 		row.turn_ordinal,
-		row.started_at,
+		0,
 		row.ended_at,
+		row.ended_at - row.started_at,
 	);
 }
-export function put_tool(
-	db: DatabaseSync,
-	row: ReturnType<typeof tool>,
-	owner = session_id,
-) {
-	db.prepare(
-		'INSERT INTO tool_calls (workspace, session_id, turn_ordinal, ordinal, call_id, name, started_at, ended_at, is_error, result_bytes) VALUES (?,?,?,?,?,?,?,?,?,?)',
-	).run(
-		workspace,
-		owner,
-		row.turn_ordinal,
-		row.ordinal,
-		row.call_id,
-		row.name,
-		row.started_at,
-		row.ended_at,
-		row.is_error,
-		row.result_bytes,
-	);
-}
-export function put_event(
+
+export function put_tool_event(
 	db: DatabaseSync,
 	row: ReturnType<typeof event>,
 	owner = session_id,
 ) {
 	db.prepare(
-		"INSERT INTO events (workspace, session_id, turn_id, turn_ordinal, sequence, ts, type, payload_json, truncated, call_id) VALUES (?,?,?,0,?,?,'tool_end',?,?,?)",
+		`INSERT INTO events (workspace, session_id, turn_id, turn_ordinal, sequence, ts, type, payload_json, truncated, call_id, tool_name, tool_scope, is_error, duration_ms)
+		VALUES (?,?,?,?,?,?,'tool_end',?,?,?,?,?,?,?)`,
 	).run(
 		workspace,
 		owner,
 		`${owner}:${row.turn_id}`,
-		row.id,
+		row.turn_ordinal,
+		row.sequence,
 		row.ts,
 		row.payload_json,
 		row.truncated,
 		row.call_id,
+		row.tool_name,
+		row.tool_scope,
+		row.is_error,
+		row.duration_ms,
 	);
 }
+
 export function put_session(
-	db: DatabaseSync,
+	history: DatabaseSync,
+	observability?: DatabaseSync,
 	id = session_id,
 	fields: Partial<ReturnType<typeof session>> = {},
 ) {
 	const row = { ...session(id), ...fields };
-	db.prepare(
-		`INSERT INTO sessions (${Object.keys(row).join(',')}) VALUES (${Object.keys(
-			row,
+	history
+		.prepare(
+			`INSERT INTO sessions (${Object.keys(row).join(',')}) VALUES (${Object.keys(
+				row,
+			)
+				.map(() => '?')
+				.join(',')})`,
 		)
-			.map(() => '?')
-			.join(',')})`,
-	).run(...Object.values(row));
-	for (const m of messages()) put_message(db, m, id);
-	for (const r of requests()) put_request(db, r, id);
-	for (const t of tools()) put_tool(db, t, id);
-	for (const e of events()) put_event(db, e, id);
+		.run(...Object.values(row));
+	for (const m of messages()) put_message(history, m, id);
+	if (observability) {
+		for (const r of requests())
+			put_request_event(observability, r, id);
+		for (const e of events()) put_tool_event(observability, e, id);
+	}
 }
-export function create_fixture(path: string, history_version = 9) {
-	const db = new DatabaseSync(path);
-	db.exec(
-		'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;',
+
+export function create_fixture(
+	root: string,
+	options: { version?: number; observability?: boolean } = {},
+) {
+	const version = options.version ?? 1;
+	const history = new DatabaseSync(join(root, 'history.db'));
+	history.exec(
+		`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; ${history_schema} PRAGMA user_version=${version};`,
 	);
-	db.exec(schema);
-	db.prepare('INSERT INTO schema_versions VALUES (?, ?)').run(
-		'history',
-		history_version,
-	);
-	put_session(db);
-	return db;
+	let observability: DatabaseSync | undefined;
+	if (options.observability ?? true) {
+		observability = new DatabaseSync(join(root, 'observability.db'));
+		observability.exec(
+			`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; ${observability_schema} PRAGMA user_version=${version};`,
+		);
+	}
+	put_session(history, observability);
+	return {
+		history,
+		observability,
+		close() {
+			observability?.close();
+			history.close();
+		},
+	};
 }

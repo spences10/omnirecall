@@ -49,7 +49,7 @@ const info = defineCommand({
 		console.log(
 			args.json
 				? JSON.stringify(result)
-				: `${result.name} v${result.version}\nPreview: Pi, Claude Code, Codex, OpenCode and svarness session evidence; durable local archive.\n${result.agent_instructions}`,
+				: `${result.name} v${result.version}\nPreview: Pi, Claude Code, Codex, OpenCode, svarness and Antigravity CLI session evidence; durable local archive.\n${result.agent_instructions}`,
 		);
 	},
 });
